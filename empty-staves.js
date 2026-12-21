@@ -182,7 +182,7 @@ const emptyStaves=(()=>{
  }
  function apply(engine,keep){engine.Sheet.Instruments.forEach((p,i)=>p.Visible=keep[i]!==false)}
  function configure(e,a,b,zoom){e.EngravingRules.MinMeasureToDrawIndex=a;e.EngravingRules.MaxMeasureToDrawIndex=b;e.EngravingRules.MinMeasureToDrawNumber=0;e.EngravingRules.MaxMeasureToDrawNumber=0;e.Zoom=zoom}
- // Two OSMD 1.9.2 workarounds, installed once on the shared calculator classes.
+ // OSMD 1.9.2 workarounds, installed once on the shared calculator classes.
  // 1. Every tempo word (rit., Allegro, animato…) is skipped when the drawn range does not start at
  //    the first bar. The check is lifted for that one step; only bars in range are computed.
  // 2. At some page widths one slur's curve fails (findGraphicalNoteFromNote of undefined) and the
@@ -205,12 +205,15 @@ const emptyStaves=(()=>{
      console.warn('スラーを描けないため省略しました:',skipped,error);
     }
    }}
+  // 3. Dashed lines (dashes.js) are placed once the dynamics have their final height.
+  const align=ownerOf(calc,'calculateExpressionAlignements');
+  if(align){const original=align.calculateExpressionAlignements;align.calculateExpressionAlignements=function(...args){const result=original.apply(this,args);dashLines.place(this);return result}}
   patched=true;
  }
  async function render(engine,xml){
   const token=++generation,a=Number(document.getElementById('from').value)-1,b=Number(document.getElementById('to').value)-1;
   const host=document.getElementById('score');host.style.display='';document.getElementById('reduced-score')?.remove();
-  apply(engine,parts.map(()=>true));patchOSMD(engine);engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);
+  apply(engine,parts.map(()=>true));patchOSMD(engine);engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);dashLines.draw(engine);
   if(!document.getElementById('hide-empty').checked){document.getElementById('visibility-status').textContent='全声部を表示';return}
   let ranges=[[a,b]];
   if(document.getElementById('hide-mode').value==='system'){
@@ -240,13 +243,13 @@ const emptyStaves=(()=>{
     if(annotations.length){const label=document.createElement('p');label.textContent=[...new Set(annotations)].join(' · ');section.append(label)}
     const renderer=new opensheetmusicdisplay.OpenSheetMusicDisplay(section,{autoResize:false,backend:'svg',drawTitle:start===0,drawSubtitle:false,drawComposer:false,drawMeasureNumbers:true,measureNumberInterval:1,useXMLMeasureNumbers:true,drawPartNames:true,drawPartAbbreviations:true});renderer.setLogLevel('error');
     await renderer.load(displayXML(xml,keep,start>0,start,end));if(token!==generation){reduced.remove();return}
-    renderer.measureOffset=start;configure(renderer,0,end-start,engine.Zoom);apply(renderer,keep);renderer.render();measureLabels.apply(renderer);partMixer.labels(renderer);wordLookup.index(renderer);playCursor.index(renderer);
+    renderer.measureOffset=renderer.Sheet.measureOffset=start;configure(renderer,0,end-start,engine.Zoom);apply(renderer,keep);renderer.render();measureLabels.apply(renderer);partMixer.labels(renderer);wordLookup.index(renderer);playCursor.index(renderer);dashLines.draw(renderer);
     // Keep semantic mapping on the output instead of relying on SVG element order.
     section.dataset.staves=renderer.Sheet.Instruments.filter((p,i)=>keep[i]).reduce((n,p)=>n+p.Staves.length,0);
    }
    if(token!==generation)return;
    host.style.display='none';engine.drawer?.clear();document.getElementById('visibility-status').textContent=`${ranges.length}区間を表示・延べ${hidden}パートを省略（記号のある五線は保持）`;
-  }catch(e){reduced.remove();host.style.display='';if(!host.querySelector('svg')){engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine)}document.getElementById('visibility-status').textContent='省略表示を作成できないため全声部を表示しています';console.error(e)}
+  }catch(e){reduced.remove();host.style.display='';if(!host.querySelector('svg')){engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);dashLines.draw(engine)}document.getElementById('visibility-status').textContent='省略表示を作成できないため全声部を表示しています';console.error(e)}
  }
  for(const id of ['hide-empty','hide-mode','show-first'])document.getElementById(id).onchange=()=>redraw();
  return {load,render};
