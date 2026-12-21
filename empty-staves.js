@@ -26,6 +26,7 @@ const scoreLabels=(()=>{
   }
   hideTremoloTuplets(d);
   keepTupletRests(d);
+  tempoMarks.prepare(d);
   if(document.getElementById('fold-notes')?.checked)foldNotes(d,xml);
   return new XMLSerializer().serializeToString(d);
  }
@@ -208,6 +209,11 @@ const emptyStaves=(()=>{
   // 3. Dashed lines (dashes.js) are placed once the dynamics have their final height.
   const align=ownerOf(calc,'calculateExpressionAlignements');
   if(align){const original=align.calculateExpressionAlignements;align.calculateExpressionAlignements=function(...args){const result=original.apply(this,args);dashLines.place(this);return result}}
+  // 4. Metronome marks are placed beside the words they belong to (tempo-marks.js).
+  const create=ownerOf(calc,'createMetronomeMark'),tempos=ownerOf(calc,'calculateTempoExpressions');
+  if(create&&tempos){const original=create.createMetronomeMark,all=tempos.calculateTempoExpressions;
+   create.createMetronomeMark=function(expression){return tempoMarks.create(this,original,expression)};
+   tempos.calculateTempoExpressions=function(...args){tempoMarks.reset();const result=all.apply(this,args);tempoMarks.place(this);return result}}
   patched=true;
  }
  async function render(engine,xml){
