@@ -73,7 +73,7 @@ function resumePlaybackAudio(){
 }
 function playbackStatus(message){document.getElementById('play-status').textContent=message;}
 function stopPlayback(message='停止しました'){
- generation++;clearInterval(playTimer);playing=false;playCursor.stop();
+ generation++;clearInterval(playTimer);playing=false;document.body.classList.remove('score-playing');playCursor.stop();
  if(output&&audioContext){output.gain.cancelScheduledValues(audioContext.currentTime);output.gain.setValueAtTime(0,audioContext.currentTime);}
  for(const source of sources){try{source.stop()}catch{}}sources.clear();
  document.getElementById('play').disabled=false;document.getElementById('stop').disabled=true;playbackStatus(message);
@@ -108,7 +108,7 @@ async function playScore(){
     scheduleTone(audioContext,partBuses.get(note.part),note.midi+(tone==='piano'?0:config.shift),actual,until-actual,tone,config,1);
    }
   };pump();
-  playing=true;document.getElementById('play').disabled=true;document.getElementById('stop').disabled=false;
+  playing=true;document.getElementById('play').disabled=true;document.getElementById('stop').disabled=false;document.body.classList.add('score-playing');
   playCursor.start(()=>{
    const q=Math.min(end-1e-6,plan.beatAt(t0+Math.max(0,audioContext.currentTime-origin)));let m=from-1;
    while(m+1<to&&timeline.boundaries[m+1]<=q)m++;
