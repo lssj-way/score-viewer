@@ -55,5 +55,9 @@ const measureLabels=(()=>{
   c.addEventListener('change',()=>{try{localStorage.setItem(key,c.value)}catch{}after()});
  }
  sync();
- return {load,apply,sync,label,parse};
+ // True when bars are counted from rehearsal marks, so a marked bar would read "11-1".
+ const marked=()=>$('measure-display').value==='rehearsal';
+ // The text drawn for bar i, or null when the file's own numbers are shown.
+ const text=i=>i>=0&&$('measure-display').value!=='file'?shown(i):null;
+ return {load,apply,sync,label,parse,text,marked};
 })();

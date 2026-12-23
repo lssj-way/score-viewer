@@ -105,6 +105,16 @@ const emptyStaves=(()=>{
  const measuresOf=part=>[...part.children].filter(m=>m.tagName==='measure');
  // Attributes in force at the start of bar `start`, as one <attributes> element for that bar.
  function carriedAttributes(out,measures,start){
+  // What the first bar itself sets at its very start (in any voice, also after a <backup>) wins:
+  // a carried clef in front of it made OSMD keep the old clef for the whole bar.
+  const own=new Set();let pos=0;
+  for(const el of measures[start]?.children||[]){
+   const dur=Number(el.querySelector(':scope > duration')?.textContent||0);
+   if(el.tagName==='backup')pos-=dur;else if(el.tagName==='forward')pos+=dur;
+   else if(el.tagName==='note'){if(!el.querySelector(':scope > chord, :scope > grace'))pos+=dur}
+   else if(el.tagName==='attributes'&&pos<=0)for(const c of el.children)own.add(c.tagName+'|'+(c.getAttribute('number')||''));
+  }
+  const ownSets=(tag,n)=>own.has(tag+'|'+n)||own.has(tag+'|');
   const state={divisions:null,keys:new Map(),time:null,staves:null,symbol:null,clefs:new Map(),details:new Map(),transpose:null};
   for(const m of measures.slice(0,start))for(const at of m.querySelectorAll(':scope > attributes'))for(const c of at.children){
    const n=c.getAttribute('number')||'1';
@@ -112,11 +122,11 @@ const emptyStaves=(()=>{
    else if(c.tagName==='staves')state.staves=c;else if(c.tagName==='part-symbol')state.symbol=c;else if(c.tagName==='clef')state.clefs.set(n,c);
    else if(c.tagName==='staff-details')state.details.set(n,c);else if(c.tagName==='transpose')state.transpose=c;
   }
-  const own=measures[start]?.querySelector(':scope > attributes > time'),el=out.createElement('attributes');
+  const ownTime=measures[start]?.querySelector(':scope > attributes > time'),el=out.createElement('attributes');
   for(const c of [state.divisions,...state.keys.values(),state.time,state.staves,state.symbol,...state.clefs.values(),...state.details.values(),state.transpose]){
-   if(!c)continue;const copy=out.importNode(c,true);
+   if(!c||['clef','key'].includes(c.tagName)&&ownSets(c.tagName,c.getAttribute('number')||'1'))continue;const copy=out.importNode(c,true);
    // The time signature is shown only where the score itself writes one.
-   if(c===state.time&&!own)copy.setAttribute('print-object','no');
+   if(c===state.time&&!ownTime)copy.setAttribute('print-object','no');
    el.append(copy);
   }
   return el.children.length?el:null;
@@ -214,6 +224,37 @@ const emptyStaves=(()=>{
   if(create&&tempos){const original=create.createMetronomeMark,all=tempos.calculateTempoExpressions;
    create.createMetronomeMark=function(expression){return tempoMarks.create(this,original,expression)};
    tempos.calculateTempoExpressions=function(...args){tempoMarks.reset();const result=all.apply(this,args);tempoMarks.place(this);return result}}
+  // 5. A written <accidental> is drawn even where OSMD finds it redundant (an F♯ again after a clef
+  //    change in the same bar). Tied continuations and transposed views keep OSMD's choice.
+  const accidentals=ownerOf(calc,'createAccidentalCalculators');
+  if(accidentals){const original=accidentals.createAccidentalCalculators;accidentals.createAccidentalCalculators=function(...args){
+   const list=original.apply(this,args),proto=list[0]&&Object.getPrototypeOf(list[0]);
+   if(proto&&!proto.keepWritten){const check=proto.checkAccidental;proto.keepWritten=true;
+    proto.checkAccidental=function(note,pitch){
+     let added=false;const set=note.setAccidental;note.setAccidental=function(...a){added=true;return set.apply(this,a)};
+     try{return check.call(this,note,pitch)}finally{delete note.setAccidental;
+      const tie=note.sourceNote?.NoteTie;
+      if(!added&&pitch?.AccidentalXml&&!this.Transpose&&!(tie&&note.sourceNote!==tie.StartNote))try{set.call(note,pitch)}catch(e){console.warn('accidental',e)}}
+    }}
+   return list}}
+  // 6. Bar numbers are laid out with the text measure-labels.js shows ("11-1", not "44"), so
+  //    their width is right when OSMD keeps them clear of notes. A bar with a rehearsal mark gets
+  //    no "11-1" (the box already says it); other numbers there push the box to their right.
+  const numbers=ownerOf(calc,'calculateSingleMeasureNumberPlacement');
+  if(numbers){const original=numbers.calculateSingleMeasureNumberPlacement;numbers.calculateSingleMeasureNumberPlacement=function(measure,...args){
+   const source=measure.parentSourceMeasure,sheet=this.graphicalMusicSheet.ParentMusicSheet,text=measureLabels.text?.(sheet.SourceMeasures.indexOf(source)+(sheet.measureOffset||0));
+   if(!text)return original.call(this,measure,...args);
+   if(source.rehearsalExpression&&measureLabels.marked?.())return;
+   const system=args[1],before=system?.MeasureNumberLabels?.length;
+   source.getPrintedMeasureNumber=()=>text;try{return original.call(this,measure,...args)}finally{delete source.getPrintedMeasureNumber;
+    const label=system?.MeasureNumberLabels?.[before];if(label&&source.rehearsalExpression)source.numberWidth=label.PositionAndShape.BorderRight-label.PositionAndShape.BorderLeft}
+  }}
+  const rehearsal=ownerOf(calc,'calculateRehearsalMark');
+  if(rehearsal){const original=rehearsal.calculateRehearsalMark;rehearsal.calculateRehearsalMark=function(source,...args){
+   const result=original.call(this,source,...args),width=source.numberWidth;delete source.numberWidth;
+   if(width)for(const m of this.graphicalMusicSheet.MeasureList.flat()){if(m?.parentSourceMeasure!==source)continue;
+    const mark=m.getVFStave?.().getModifiers().filter(x=>x.getCategory?.()==='stavesection').pop();if(mark){mark.setShiftX(mark.shift_x+width*10+4);break}}
+   return result}}
   patched=true;
  }
  async function render(engine,xml){
