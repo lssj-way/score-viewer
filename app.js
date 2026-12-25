@@ -94,7 +94,7 @@ async function openScore(file){
   total=measures;$('from').value=1;$('to').value=Math.min(8,total);
   $('from').max=$('to').max=total;options();
   wordLookup.source(xml);await osmd.load(scoreLabels.displayXML(xml));emptyStaves.load(xml);measureLabels.load(xml);dashLines.load(xml);tremolos.load(xml);await renderScore(xml);
-  scoreXML=xml;scoreFilename=file.name;partMixer.load(xml);setSettings(false);
+  scoreXML=xml;scoreFilename=file.name;partMixer.load(xml);tempoWords.load();setSettings(false);
   $('score-title').textContent=doc.querySelector('work-title, movement-title')?.textContent||file.name;
   document.title=$('score-title').textContent+' — Score Viewer';wordLookup.load($('score-title').textContent,file.name);
   status(file.name+' · '+total+'小節 · 端末内で読み込みました');
