@@ -6,7 +6,7 @@ function musicTimeline(xml) {
  for(const [pi,part] of parts.entries()){
   let divisions=1,transpose=0,meter={beats:4,beatType:4};
   [...part.children].filter(x=>x.tagName==='measure').forEach((measure,mi)=>{
-   let position=0,lastStart=0,max=0,lastCross=false;
+   let position=0,lastStart=0,max=0,lastCross=false,bar=[],trem=null;
    for(const el of measure.children){
     const text=s=>el.querySelector(s)?.textContent;
     if(el.tagName==='attributes'){
@@ -25,18 +25,20 @@ function musicTimeline(xml) {
      const duration=Number(text('duration')||0)/divisions;
      const chord=!!el.querySelector('chord'),start=chord?lastStart:position;
      if(!chord){lastStart=start;position+=duration;}max=Math.max(max,start+duration);
+     if(!chord)trem=tremolos.tag(el);
      // x noteheads carry no pitch: one sound per chord, also for <unpitched> notes.
      const cross=crossNotes.is(el)&&!el.querySelector('rest'),repeated=chord&&cross&&lastCross;
      lastCross=cross||(chord&&lastCross);
      if(cross){
-      if(duration>0&&!repeated)events.push({measure:mi,start,duration,cross:true,part:pi,key:[pi,text('voice')||'1',text('staff')||'1','x',text('pitch > step, display-step'),text('pitch > octave, display-octave')].join('/'),tieStart:!!el.querySelector('tie[type="start"]'),tieStop:!!el.querySelector('tie[type="stop"]')});
+      if(duration>0&&!repeated)bar.push({measure:mi,start,duration,trem,cross:true,part:pi,key:[pi,text('voice')||'1',text('staff')||'1','x',text('pitch > step, display-step'),text('pitch > octave, display-octave')].join('/'),tieStart:!!el.querySelector('tie[type="start"]'),tieStop:!!el.querySelector('tie[type="stop"]')});
      }else if(el.querySelector('pitch')&&duration>0){
       const midi=12*(Number(text('pitch > octave'))+1)+({C:0,D:2,E:4,F:5,G:7,A:9,B:11}[text('pitch > step')])+Number(text('pitch > alter')||0)+transpose;
       if(!Number.isFinite(midi))throw Error('音高を読み取れません');
-      events.push({measure:mi,start,duration,midi,part:pi,key:[pi,text('voice')||'1',text('staff')||'1',midi].join('/'),tieStart:!!el.querySelector('tie[type="start"]'),tieStop:!!el.querySelector('tie[type="stop"]')});
+      bar.push({measure:mi,start,duration,trem,midi,part:pi,key:[pi,text('voice')||'1',text('staff')||'1',midi].join('/'),tieStart:!!el.querySelector('tie[type="start"]'),tieStop:!!el.querySelector('tie[type="stop"]')});
      }
     }
    }
+   for(const e of tremolos.alternate(bar))events.push(e);
    lengths[mi]=Math.max(lengths[mi]||0,max);if(pi===0)meters[mi]=meter;
   });
  }
