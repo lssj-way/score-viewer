@@ -41,7 +41,8 @@ async function exportMP3(){
   for(const note of timeline.notes){
    const start=Math.max(begin,note.start),finish=Math.min(end,note.start+note.duration);if(finish<=start)continue;
    if(!partBuses.has(note.part))partBuses.set(note.part,partMixer.bus(context,mix,note.part,false));
-   scheduleTone(context,partBuses.get(note.part),note.midi+(partMixer.tone(note.part)==='piano'?0:config.shift),lead+plan.at(start)-t0,plan.at(finish)-plan.at(start),partMixer.tone(note.part),config,1,false);
+   if(note.cross)crossNotes.schedule(context,partBuses.get(note.part),lead+plan.at(start)-t0,plan.at(finish)-plan.at(start),partMixer.tone(note.part),false);
+   else scheduleTone(context,partBuses.get(note.part),note.midi+(partMixer.tone(note.part)==='piano'?0:config.shift),lead+plan.at(start)-t0,plan.at(finish)-plan.at(start),partMixer.tone(note.part),config,1,false);
   }
   if(metronome.enabled()){const clickBus=metronome.bus(context,mix,false);for(const c of metronome.clicks(timeline,begin,end))metronome.schedule(context,clickBus,lead+plan.at(c.q)-t0,c.accent,false)}
   const rendered=await context.startRendering();
