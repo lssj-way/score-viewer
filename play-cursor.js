@@ -2,7 +2,7 @@
    between the notes. Works on whichever renderer (full score or reduced section) is visible. */
 const playCursor=(()=>{
  const UNIT=10,engines=new Set(),layouts=new WeakMap(),NS='http://www.w3.org/2000/svg';
- let frame=0,group=null,shade=null,line=null,lastScroll=0,lastSystem=null;
+ let frame=0,group=null,shade=null,line=null,lastScroll=0,lastSystem=null,still=false;
  function index(engine){for(const e of engines)if(!e.container?.isConnected)engines.delete(e);engines.add(engine);layouts.delete(engine)}
  // Source measure index -> measure box and (quarter offset, x) points, in OSMD units.
  function layout(engine){
@@ -42,7 +42,7 @@ const playCursor=(()=>{
  // Scroll when playback reaches a new system or leaves the view; in between the reader can
  // scroll freely (systems with many parts are often taller than the screen).
  function follow(system){
-  if(!document.getElementById('follow-play').checked||performance.now()-lastScroll<700)return;
+  if(still||!document.getElementById('follow-play').checked||performance.now()-lastScroll<700)return;
   const main=document.querySelector('main'),view=main.getBoundingClientRect(),r=shade.getBoundingClientRect(),l=line.getBoundingClientRect();
   const fits=r.height<view.height-16,newSystem=system!==lastSystem;
   const away=l.bottom<view.top||l.top>view.bottom;
@@ -72,7 +72,7 @@ const playCursor=(()=>{
   const from=document.getElementById('from'),to=document.getElementById('to');
   from.value=measure+1;if(Number(to.value)<measure+1)to.value=total;measureLabels.sync();playScore();
  });
- function start(position){stop();const step=()=>{draw(position());frame=requestAnimationFrame(step)};frame=requestAnimationFrame(step)}
+ function start(position,fixed=false){stop();still=fixed;const step=()=>{draw(position());frame=requestAnimationFrame(step)};frame=requestAnimationFrame(step)}
  function stop(){cancelAnimationFrame(frame);frame=0;group?.remove();group=null;lastSystem=null}
  return {index,start,stop,measureAt};
 })();

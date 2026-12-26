@@ -122,11 +122,12 @@ const wordLookup=(()=>{
   for(const text of engine.container?.querySelectorAll('svg text')||[])
    if(scoreLabels.folded(text.textContent))text.classList.add('word-lookup','note-fold');
    else if(!text.classList.contains('part-label')&&(lyricNodes.has(text.parentNode)||lookupable(text.textContent)))text.classList.add('word-lookup');
+  tempoEdit.index(engine);
  }
- // With word lookup off, folded notes still open: their full text is otherwise unreadable.
+ // With word lookup off, folded notes and tempo words still open: their full text is otherwise unreadable.
  function target(x,y,foldsOnly){
   const pad=matchMedia('(pointer: coarse)').matches?14:6;let best=null,bestD=Infinity;
-  for(const t of document.querySelectorAll(foldsOnly?'#score-frame text.note-fold':'#score-frame text.word-lookup')){
+  for(const t of document.querySelectorAll(foldsOnly?'#score-frame text.note-fold, #score-frame text.tempo-mark':'#score-frame text.word-lookup')){
    const r=t.getBoundingClientRect();if(!r.width)continue;
    const dx=Math.max(r.left-x,0,x-r.right),dy=Math.max(r.top-y,0,y-r.bottom);if(dx>pad||dy>pad)continue;
    const d=dx*dx+dy*dy;if(d<bestD){best=t;bestD=d}
@@ -213,6 +214,7 @@ const wordLookup=(()=>{
   const note=!lyric&&text.classList.contains('note-fold');if(note){popup.classList.add('note-popup');popup.setAttribute('aria-label','ト書き・コメント')}
   const speakLang=lyric||first?.src==='words'?lyricLang:first?.entry.lang||lyricLang;
   popup.append(closeButton,head);
+  const tempo=lyric?null:tempoEdit.panel(text);if(tempo)popup.append(tempo);
   if(phrase){
    const line=el('div','word-phrase');phrase.words.forEach((w,i)=>{if(i)line.append(' ');line.append(i===phrase.at?el('b','',w):w)});popup.append(line);
    popup.append(speakButtons(speakText,speakLang,'単語'),speakButtons(phrase.words.join(' ').replace(/[^\p{L}\p{N}'’ -]+/gu,' ').trim(),speakLang,'フレーズ'));
@@ -232,17 +234,27 @@ const wordLookup=(()=>{
   popup.append(copy);document.body.append(popup);
   place(text);
  }
+ // A fermata has no words to look up: its popup only holds the playing choices.
+ function showFermata(f){
+  close();active=[f.node];f.node.classList.add('word-active');
+  popup=el('div','');popup.id='word-popup';popup.setAttribute('role','dialog');popup.setAttribute('aria-label','フェルマータ');
+  const closeButton=el('button','word-close','×'),head=el('div','word-head');closeButton.setAttribute('aria-label','閉じる');closeButton.onclick=close;head.append(el('strong','','フェルマータ'));
+  popup.append(closeButton,head,f.panel());document.body.append(popup);place(f.node);
+ }
  function place(text){
   const r=text.getBoundingClientRect(),w=popup.offsetWidth,h=popup.offsetHeight,m=8;
   const below=r.bottom+m+h<=innerHeight||r.top-m-h<0;
   popup.style.left=Math.max(m,Math.min(innerWidth-w-m,r.left+r.width/2-w/2))+'px';
-  popup.style.top=Math.max(m,below?r.bottom+m:r.top-m-h)+'px';
+  popup.style.top=Math.max(m,Math.min(innerHeight-h-m,below?r.bottom+m:r.top-m-h))+'px';
  }
  // A tap on a word shows its meaning; any other tap on the score is passed on as "score-tap".
  document.addEventListener('click',e=>{
   if(popup?.contains(e.target))return;
   if(!$('score-frame').contains(e.target)){close();return}
   const text=target(e.clientX,e.clientY,!$('word-tap').checked);
+  const f=tempoEdit.fermataAt(e.clientX,e.clientY),r=f&&text?.getBoundingClientRect();
+  // A word directly under the finger wins over a fermata beside it.
+  if(f&&(f.exact||!r||e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)){showFermata(f);return}
   if(text){show(text);return}
   close();document.dispatchEvent(new CustomEvent('score-tap',{detail:{x:e.clientX,y:e.clientY}}));
  });

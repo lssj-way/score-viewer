@@ -5,7 +5,7 @@ function musicTimeline(xml,withWords=tempoWords.enabled()) {
  if(doc.querySelector('parsererror'))throw Error('XMLの構文エラー');
  const parts=[...doc.querySelectorAll('score-partwise > part')], lengths=[], events=[], marks=[], meters=[], shapes=[], fermatas=[];
  for(const [pi,part] of parts.entries()){
-  let divisions=1,transpose=0,meter={beats:4,beatType:4};
+  let divisions=1,transpose=0,meter={beats:4,beatType:4},ramp=null;const lines=new Map();
   [...part.children].filter(x=>x.tagName==='measure').forEach((measure,mi)=>{
    let position=0,lastStart=0,max=0,lastCross=false,bar=[],trem=null;
    for(const el of measure.children){
@@ -23,12 +23,19 @@ function musicTimeline(xml,withWords=tempoWords.enabled()) {
      const bpm=tempoOf(el),guess=!bpm&&withWords&&el.tagName==='direction'?tempoWords.wordsOf(el):null;if(bpm||guess)marks.push({measure:mi,position,bpm,guess});
      // A number written with the word (or by the exporting program) replaces the estimated change.
      const shape=!bpm&&el.tagName==='direction'?tempoShape.read(el):null;if(shape)shapes.push({measure:mi,position,...shape});
+     if(shape||el.querySelector('direction-type > words'))ramp=shape?.ratio?shapes.at(-1):null;
+     // "rit. - - -": a dashed line or bracket that starts with the word (or within a beat of it).
+     for(const x of el.querySelectorAll('direction-type > dashes, direction-type > bracket')){
+      const at=position+Number(text(':scope > offset')||0)/divisions,name=x.tagName+(x.getAttribute('number')||1),type=x.getAttribute('type');
+      if(type==='start'){lines.delete(name);if(ramp&&ramp.measure===mi&&Math.abs(at-ramp.position)<=1+1e-6)lines.set(name,ramp)}
+      else if(type==='stop'&&lines.has(name)){lines.get(name).stop={measure:mi,position:at};lines.delete(name)}
+     }
     }else if(el.tagName==='note'){
      if(el.querySelector('grace'))continue;
      const duration=Number(text('duration')||0)/divisions;
      const chord=!!el.querySelector('chord'),start=chord?lastStart:position;
      if(!chord){lastStart=start;position+=duration;}max=Math.max(max,start+duration);
-     if(duration>0&&el.querySelector('notations > fermata'))fermatas.push({measure:mi,start,end:start+duration});
+     if(duration>0&&el.querySelector('notations > fermata'))fermatas.push({part:pi,measure:mi,at:start,start,end:start+duration});
      if(!chord)trem=tremolos.tag(el);
      // x noteheads carry no pitch: one sound per chord, also for <unpitched> notes.
      const cross=crossNotes.is(el)&&!el.querySelector('rest'),repeated=chord&&cross&&lastCross;
@@ -52,7 +59,8 @@ function musicTimeline(xml,withWords=tempoWords.enabled()) {
  for(const e of events){const previous=ties.get(e.key);if(e.tieStop&&previous&&Math.abs(previous.start+previous.duration-e.start)<1e-6){previous.duration+=e.duration;if(!e.tieStart)ties.delete(e.key);}else{notes.push(e);if(e.tieStart)ties.set(e.key,e);else ties.delete(e.key);}}
  // Every part usually repeats the same marks; keep one per position.
  const tempos=tempoWords.settle(marks.map(m=>({q:boundaries[m.measure]+m.position,...m})).sort((a,b)=>a.q-b.q||!a.bpm-!b.bpm));
- for(const s of shapes)s.q=boundaries[s.measure]+s.position;shapes.sort((a,b)=>a.q-b.q);
+ for(const s of shapes){s.q=boundaries[s.measure]+s.position;if(s.stop)s.range=boundaries[s.stop.measure]+s.stop.position}
+ shapes.sort((a,b)=>a.q-b.q);
  for(const f of fermatas){f.start+=boundaries[f.measure];f.end+=boundaries[f.measure]}
  return {notes,boundaries,tempos,meters,shapes,fermatas,hasRepeats:!!doc.querySelector('repeat, ending, sound[ dacapo ], sound[ dalsegno ]')};
 }
@@ -66,23 +74,28 @@ function tempoOf(el){
  return unit&&perMinute>0?perMinute*unit*(metronome.querySelector('beat-unit-dot')?1.5:1):0;
 }
 // Seconds at a quarter-note position: the score's tempo marks in "楽譜" mode, otherwise one fixed tempo.
-function tempoPlan(timeline,manual){
- const marks=document.getElementById('tempo-mode').value==='score'?timeline.tempos.filter(t=>t.bpm>=10&&t.bpm<=400):[];
+// Tempo pieces of the "楽譜" mode, with every correction applied.
+function scoreTempo(timeline,manual,edits=tempoEdit.edits()){
+ const marks=timeline.tempos.filter(t=>t.bpm>=10&&t.bpm<=400);
  // A number later in the score also covers the bars before it; an estimated word does not.
  const first=marks[0],lead=first&&(first.q<1e-6||!first.estimated)?first:{bpm:manual>=30&&manual<=240?manual:80};
- const byScore=document.getElementById('tempo-mode').value==='score',segments=byScore?tempoShape.segments(lead,marks,timeline.shapes,timeline.fermatas,timeline.boundaries):[{q:0,end:timeline.boundaries.at(-1),from:manual,to:manual}];
+ return tempoShape.segments(lead,marks,timeline.shapes,timeline.fermatas,timeline.boundaries,edits);
+}
+function tempoPlan(timeline,manual){
+ const byScore=document.getElementById('tempo-mode').value==='score',fromScore=byScore&&timeline.tempos.some(t=>t.bpm>=10&&t.bpm<=400);
+ const segments=byScore?scoreTempo(timeline,manual):[{q:0,end:timeline.boundaries.at(-1),from:manual,to:manual}];
  // Seconds inside one piece; the tempo runs in a straight line from "from" to "to".
  const slope=s=>(s.to-s.from)/(s.end-s.q),inside=(s,q)=>s.wait?s.wait*(q-s.q)/(s.end-s.q):Math.abs(s.to-s.from)<1e-9?(q-s.q)*60/s.from:60/slope(s)*Math.log(1+slope(s)*(q-s.q)/s.from);
  let sum=0;for(const s of segments){s.t=sum;sum+=inside(s,s.end)}
  const find=test=>{let found=segments[0];for(const s of segments){if(!test(s))break;found=s}return found};
  const speed=(s,q)=>s.from+(s.to-s.from)*Math.min(1,Math.max(0,(q-s.q)/(s.end-s.q)));
- return {fromScore:marks.length>0,
+ return {fromScore,
   at:q=>{const s=find(x=>x.q<=q);return s.t+inside(s,q)},
   beatAt:t=>{const s=find(x=>x.t<=t),d=t-s.t;return s.wait?s.q+d/s.wait*(s.end-s.q):Math.abs(s.to-s.from)<1e-9?s.q+d*s.from/60:s.q+s.from*(Math.exp(d*slope(s)/60)-1)/slope(s)},
   bpmAt:q=>{const s=find(x=>x.q<=q);return speed(s,q)},
   shapedAt:q=>!!find(x=>x.q<=q).shaped,
   // "♩＝60", "Allegro（推定 ♩＝132）", or "rit.（推定 ♩＝112→78）" while the tempo is moving.
-  textAt:q=>{const s=find(x=>x.q<=q),a=Math.round(s.from),b='♩＝'+a+(Math.round(s.to)!==a?'→'+Math.round(s.to):'');return s.wait?s.word:s.word?s.word+'（'+s.note+' '+b+'）':b}};
+  textAt:q=>{const s=find(x=>x.q<=q),[a,z]=(s.show||[s.from,s.to]).map(Math.round),b='♩＝'+a+(z!==a?'→'+z:'');return s.wait?s.word:s.word?s.word+'（'+s.note+' '+b+'）':b}};
 }
 let audioContext,output,analyser,playTimer,playing=false,generation=0,sources=new Set();
 function resumePlaybackAudio(){
@@ -99,11 +112,12 @@ function stopPlayback(message='停止しました'){
  for(const source of sources){try{source.stop()}catch{}}sources.clear();
  document.getElementById('play').disabled=false;document.getElementById('stop').disabled=true;playbackStatus(message);
 }
-async function playScore(){
+// range {from, to}: play these bars once without changing the chosen range or scrolling the score.
+async function playScore(range){
  stopPlayback('再生を準備しています…');const token=generation;
  try{
   if(!scoreXML||busy)throw Error('楽譜の読み込み完了を待ってください');
-  const from=Number(document.getElementById('from').value),to=Number(document.getElementById('to').value),bpm=Number(document.getElementById('bpm').value);
+  const from=range?.from??Number(document.getElementById('from').value),to=range?.to??Number(document.getElementById('to').value),bpm=Number(document.getElementById('bpm').value);
   if(!Number.isInteger(from)||!Number.isInteger(to)||from<1||to<from||to>total)throw Error('小節範囲が不正です');
   const timeline=musicTimeline(scoreXML),begin=timeline.boundaries[from-1],end=timeline.boundaries[to],plan=tempoPlan(timeline,bpm),t0=plan.at(begin),span=plan.at(end)-t0;
   if(!plan.fromScore&&(!Number.isFinite(bpm)||bpm<30||bpm>240))throw Error('テンポは30〜240で指定してください');
@@ -135,7 +149,7 @@ async function playScore(){
    const q=Math.min(end-1e-6,plan.beatAt(t0+Math.max(0,audioContext.currentTime-origin)));let m=from-1;
    while(m+1<to&&timeline.boundaries[m+1]<=q)m++;
    return {measure:m,offset:q-timeline.boundaries[m],length:timeline.boundaries[m+1]-timeline.boundaries[m]};
-  });
+  },!!range);
   const tempoNote=document.getElementById('tempo-mode').value!=='score'?'':plan.fromScore?' · ':' · 楽譜にテンポ指定がないため♩＝'+bpm;
   document.getElementById('play-status').dataset.noteCount=count;document.getElementById('play-status').dataset.audioPeak='0';
   const samples=new Float32Array(analyser.fftSize);
@@ -152,7 +166,7 @@ async function playScore(){
   };tick();playTimer=setInterval(tick,80);
  }catch(e){stopPlayback('再生エラー: '+e.message);}
 }
-document.getElementById('play').onclick=playScore;document.getElementById('stop').onclick=()=>stopPlayback();
+document.getElementById('play').onclick=()=>playScore();document.getElementById('stop').onclick=()=>stopPlayback();
 for(const id of ['vocal-shift','from','to','bpm','tempo-mode','click-unit','click-accent','vocal-tone','formant-center','formant-gain','piano-level','cross-sound'])document.getElementById(id).addEventListener('change',()=>{if(playing)stopPlayback('範囲・テンポを変更したため停止しました')});
 window.addEventListener('pagehide',()=>stopPlayback());
 {
