@@ -19,8 +19,12 @@ const tempoMarks=(()=>{
  function create(calculator,original,expression){
   const [unit,...flags]=String(expression.beatUnit||'').split('|'),kept=expression.beatUnit;
   const before=new Set(stavesOf(calculator).filter(m=>m.hasMetronomeMark));
+  // OSMD puts the mark on the first staff even when that part is left out here, and it disappeared.
+  const source=expression.ParentMultiTempoExpression?.SourceMeasureParent,row=calculator.graphicalMusicSheet.MeasureList.find(r=>r?.some(m=>m?.parentSourceMeasure===source))||[];
+  const shown=m=>m?.ParentStaffLine?.Measures?.length>0,number=expression.StaffNumber,first=row.findIndex(shown);
   if(kept)expression.beatUnit=unit;
-  try{original.call(calculator,expression)}finally{expression.beatUnit=kept}
+  if(first>=0&&!shown(row[Math.max(number-1,0)]))expression.StaffNumber=first+1;
+  try{original.call(calculator,expression)}finally{expression.beatUnit=kept;expression.StaffNumber=number}
   const measure=stavesOf(calculator).find(m=>m.hasMetronomeMark&&!before.has(m));if(!measure)return;
   const mark=measure.getVFStave().getModifiers().slice(-1)[0];
   // VexFlow writes the parentheses only after a name; a blank one is enough.

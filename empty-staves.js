@@ -200,12 +200,37 @@ const emptyStaves=(()=>{
  // 2. At some page widths one slur's curve fails (findGraphicalNoteFromNote of undefined) and the
  //    whole render aborts. The failing slur is skipped and the rest of the score is drawn.
  let patched=false;
+ // 8. OSMD draws every tempo word above the top staff, whichever part it belongs to, and drops a
+ //    word that another part has at the same place. Each word keeps its staff here (read with the
+ //    XML) and is drawn above that staff; a word joined with a metronome mark stays at the top with it.
+ {
+  const reader=opensheetmusicdisplay.ExpressionReader?.prototype;
+  if(reader?.createExpressionFromString&&reader.createNewTempoExpressionIfNeeded){
+   const create=reader.createExpressionFromString,open=reader.createNewTempoExpressionIfNeeded;
+   reader.createNewTempoExpressionIfNeeded=function(...args){const result=open.apply(this,args);if(this.currentMultiTempoExpression)this.currentMultiTempoExpression.staffIndex??=this.globalStaffIndex;return result};
+   reader.createExpressionFromString=function(prefix,text,measure,...args){
+    const list=measure?.TempoExpressions;if(!list)return create.call(this,prefix,text,measure,...args);
+    const all=[...list],others=new Set(all.filter(x=>x.staffIndex!==this.globalStaffIndex));
+    list.splice(0,list.length,...all.filter(x=>!others.has(x)));
+    try{return create.call(this,prefix,text,measure,...args)}finally{list.splice(0,list.length,...all,...list.filter(x=>!all.includes(x)))}
+   };
+  }
+ }
+ // The bar's staves with the ones above the word's own staff left out, or null for the top staff.
+ function ownStaff(staves,measure,expression){
+  const k=expression.staffIndex;if(!(k>0)||!staves?.[k]?.ParentStaffLine?.Measures?.length)return null;
+  const metronome=measure.TempoExpressions.some(x=>x.staffIndex===k&&Math.abs(x.Timestamp.RealValue-expression.Timestamp.RealValue)<1e-6&&x.EntriesList.some(e=>e.Expression.beatUnit));
+  return metronome?null:staves.map((m,i)=>i<k?{PositionAndShape:(m||staves[k]).PositionAndShape}:m);
+ }
  const ownerOf=(object,name)=>{let p=Object.getPrototypeOf(object);while(p&&!Object.prototype.hasOwnProperty.call(p,name))p=Object.getPrototypeOf(p);return p};
  function patchOSMD(engine){
   if(patched)return;const calc=engine.graphic?.calculator;if(!calc)return;
   const tempo=ownerOf(calc,'calculateTempoExpressionsForMultiTempoExpression'),slurs=ownerOf(calc,'calculateSlurs');
   if(tempo){const original=tempo.calculateTempoExpressionsForMultiTempoExpression;
-   tempo.calculateTempoExpressionsForMultiTempoExpression=function(...args){const min=this.rules.MinMeasureToDrawIndex;this.rules.MinMeasureToDrawIndex=0;try{return original.apply(this,args)}finally{this.rules.MinMeasureToDrawIndex=min}}}
+   tempo.calculateTempoExpressionsForMultiTempoExpression=function(...args){
+    const min=this.rules.MinMeasureToDrawIndex,list=this.graphicalMusicSheet.MeasureList,[measure,expression,i]=args,staves=list[i],own=ownStaff(staves,measure,expression);
+    this.rules.MinMeasureToDrawIndex=0;if(own)list[i]=own;
+    try{return original.apply(this,args)}finally{this.rules.MinMeasureToDrawIndex=min;list[i]=staves}}}
   if(slurs){const original=slurs.calculateSlurs;
    slurs.calculateSlurs=function(){
     try{return original.call(this)}catch(error){
@@ -256,6 +281,8 @@ const emptyStaves=(()=>{
    if(width)for(const m of this.graphicalMusicSheet.MeasureList.flat()){if(m?.parentSourceMeasure!==source)continue;
     const mark=m.getVFStave?.().getModifiers().filter(x=>x.getCategory?.()==='stavesection').pop();if(mark){mark.setShiftX(mark.shift_x+width*10+4);break}}
    return result}}
+  const labels=ownerOf(calc,'calculatePageLabels');
+  if(labels){const original=labels.calculatePageLabels;labels.calculatePageLabels=function(...args){const result=original.apply(this,args);scoreTitle.place(this);return result}}
   // 7. Stems of two-note tremolos get their final length before slurs and dynamics are placed.
   const skyline=ownerOf(calc,'calculateSkyBottomLines');
   if(skyline){const original=skyline.calculateSkyBottomLines;skyline.calculateSkyBottomLines=function(...args){tremolos.fit(this);return original.apply(this,args)}}
@@ -264,7 +291,7 @@ const emptyStaves=(()=>{
  async function render(engine,xml){
   const token=++generation,a=Number(document.getElementById('from').value)-1,b=Number(document.getElementById('to').value)-1;
   const host=document.getElementById('score');host.style.display='';document.getElementById('reduced-score')?.remove();
-  apply(engine,parts.map(()=>true));patchOSMD(engine);engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);dashLines.draw(engine);tremolos.draw(engine);
+  apply(engine,parts.map(()=>true));patchOSMD(engine);scoreTitle.fit(engine);engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);dashLines.draw(engine);tremolos.draw(engine);
   if(!document.getElementById('hide-empty').checked){document.getElementById('visibility-status').textContent='全声部を表示';return}
   let ranges=[[a,b]];
   if(document.getElementById('hide-mode').value==='system'){
@@ -294,13 +321,13 @@ const emptyStaves=(()=>{
     if(annotations.length){const label=document.createElement('p');label.textContent=[...new Set(annotations)].join(' · ');section.append(label)}
     const renderer=new opensheetmusicdisplay.OpenSheetMusicDisplay(section,{autoResize:false,backend:'svg',drawTitle:start===0,drawSubtitle:false,drawComposer:false,drawMeasureNumbers:true,measureNumberInterval:1,useXMLMeasureNumbers:true,drawPartNames:true,drawPartAbbreviations:true});renderer.setLogLevel('error');
     await renderer.load(displayXML(xml,keep,start>0,start,end));if(token!==generation){reduced.remove();return}
-    renderer.measureOffset=renderer.Sheet.measureOffset=start;configure(renderer,0,end-start,engine.Zoom);apply(renderer,keep);renderer.render();measureLabels.apply(renderer);partMixer.labels(renderer);wordLookup.index(renderer);playCursor.index(renderer);dashLines.draw(renderer);tremolos.draw(renderer);
+    renderer.measureOffset=renderer.Sheet.measureOffset=start;configure(renderer,0,end-start,engine.Zoom);apply(renderer,keep);scoreTitle.fit(renderer);renderer.render();measureLabels.apply(renderer);partMixer.labels(renderer);wordLookup.index(renderer);playCursor.index(renderer);dashLines.draw(renderer);tremolos.draw(renderer);
     // Keep semantic mapping on the output instead of relying on SVG element order.
     section.dataset.staves=renderer.Sheet.Instruments.filter((p,i)=>keep[i]).reduce((n,p)=>n+p.Staves.length,0);
    }
    if(token!==generation)return;
    host.style.display='none';engine.drawer?.clear();document.getElementById('visibility-status').textContent=`${ranges.length}区間を表示・延べ${hidden}パートを省略（記号のある五線は保持）`;
-  }catch(e){reduced.remove();host.style.display='';if(!host.querySelector('svg')){engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);dashLines.draw(engine);tremolos.draw(engine)}document.getElementById('visibility-status').textContent='省略表示を作成できないため全声部を表示しています';console.error(e)}
+  }catch(e){reduced.remove();host.style.display='';if(!host.querySelector('svg')){scoreTitle.fit(engine);engine.render();measureLabels.apply(engine);partMixer.labels(engine);wordLookup.index(engine);playCursor.index(engine);dashLines.draw(engine);tremolos.draw(engine)}document.getElementById('visibility-status').textContent='省略表示を作成できないため全声部を表示しています';console.error(e)}
  }
  for(const id of ['hide-empty','hide-mode','show-first'])document.getElementById(id).onchange=()=>redraw();
  return {load,render};
